@@ -6,13 +6,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
 
 private val LauncherColors = darkColorScheme(
-    primary = LauncherAccent,
-    secondary = Color(0xFFB5E6DE),
-    background = Color(0xFF0A0C1C),
-    surface = Color(0xFF171A2B),
-    onPrimary = Color(0xFF171329),
+    primary = Color(0xFF5D7FCC),
+    secondary = Color(0xFFB6A4D8),
+    background = Color(0xFF7389C8),
+    surface = Color(0xFFEEF1F8),
+    onPrimary = Color.White,
     onBackground = Color.White,
-    onSurface = Color.White
+    onSurface = Color(0xFF172033)
 )
 
 @Composable
