@@ -184,7 +184,7 @@ fun LauncherApp() {
                 try {
                     val savedFile = withContext(Dispatchers.IO) {
                         val directory = File(context.filesDir, "wallpapers").apply { mkdirs() }
-                        val destination = File(directory, "user-wallpaper.img")
+                        val destination = File(directory, "user-wallpaper-${System.currentTimeMillis()}.img")
                         val input = context.contentResolver.openInputStream(uri)
                             ?: error("Android could not open the selected photo.")
                         input.use { source ->
@@ -193,6 +193,7 @@ fun LauncherApp() {
                         destination
                     }
                     depthPath?.let { File(it).delete() }
+                    wallpaperPath?.takeIf { it != savedFile.absolutePath }?.let { File(it).delete() }
                     wallpaperPath = savedFile.absolutePath
                     depthPath = null
                     wallpaperPreferences.imagePath = savedFile.absolutePath
@@ -346,7 +347,7 @@ fun LauncherApp() {
                 .fillMaxSize()
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = 0.34f), Color.Transparent),
+                        colors = listOf(Color.White.copy(alpha = if (wallpaperBitmap == null) 0.34f else 0.10f), Color.Transparent),
                         radius = 900f
                     )
                 )
