@@ -45,6 +45,17 @@ The initial physical-device target supplied for the project is:
 
 The Themes app version is not listed in the current independently maintained MTZ Studio compatibility matrix, so local MTZ import is treated as **unverified** until the native import surface is checked on this exact device. Do not assume compatibility merely from the numeric version or Global suffix.
 
+## Personal wallpaper, depth and motion
+
+- **Any photo:** The Android Photo Picker can select an image from local or supported cloud photo providers. iLauncher copies only the selected image into its private app storage, so the wallpaper does not depend on a temporary picker permission.
+- **Local depth estimation:** When the user chooses “Generate 3D depth effect”, iLauncher downloads the Depth Anything V2 Small quantized ONNX model once, then creates a depth map on-device. The selected photo is not uploaded.
+- **Gyroscope parallax:** The live wallpaper service uses Android's rotation-vector sensor and an OpenGL ES depth shader. Foreground areas shift more than distant areas as the phone tilts.
+- **Wallpaper apply flow:** “Set as moving wallpaper” opens Android's live-wallpaper preview. The user confirms where the wallpaper should be applied; available Home/Lock/Both choices depend on the HyperOS build.
+- **Fallback:** Before a depth map is generated, the renderer can still show the selected image with a neutral parallax layer. True per-pixel depth separation requires successful model download and inference.
+- **Xiaomi lock-screen depth:** Xiaomi's own lock-screen depth-of-field/clock-layout effects remain subject to the selected native lock-screen style and firmware support. The live wallpaper service does not claim privileged control over the secure lock screen.
+
+The depth model is fetched from the public model distribution endpoint only after the user explicitly starts depth generation. See [depth-model notices](DEPTH_MODEL_NOTICES.md) for attribution and licensing details.
+
 ## Build
 
 Open the project in Android Studio or use **Actions → Android debug APK** and download the `ilauncher-debug-apk` artifact.
