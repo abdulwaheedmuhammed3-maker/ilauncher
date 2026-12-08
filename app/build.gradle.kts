@@ -12,8 +12,8 @@ android {
         applicationId = "com.ilauncher.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 4
-        versionName = "0.4.0-wallpaper-depth-motion"
+        versionCode = 5
+        versionName = "0.4.1-nuvia-island"
     }
 
     buildTypes {
