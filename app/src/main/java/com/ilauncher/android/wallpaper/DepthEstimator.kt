@@ -69,10 +69,11 @@ object DepthEstimator {
 
         for (modelUrl in MODEL_URLS) {
             temporary.delete()
-            val connection = runCatching {
-                URL(modelUrl).openConnection() as HttpURLConnection
-            }.getOrElse {
-                failures += "${URL(modelUrl).host}: ${it.message ?: "connection error"}"
+            val modelUrlObject = URL(modelUrl)
+            val connection = try {
+                modelUrlObject.openConnection() as HttpURLConnection
+            } catch (error: Exception) {
+                failures += "${modelUrlObject.host}: ${error.message ?: "connection error"}"
                 continue
             }
 
@@ -87,7 +88,7 @@ object DepthEstimator {
                 connection.connect()
                 val status = connection.responseCode
                 if (status !in 200..299) {
-                    failures += "${URL(modelUrl).host}: HTTP $status"
+                    failures += "${modelUrlObject.host}: HTTP $status"
                     continue
                 }
 
