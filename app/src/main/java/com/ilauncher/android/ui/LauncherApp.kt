@@ -1009,6 +1009,25 @@ private fun launchApp(context: Context, app: LaunchableApp) {
         .onFailure { Toast.makeText(context, "Unable to open this app.", Toast.LENGTH_SHORT).show() }
 }
 
+private fun decodeWallpaperPreview(file: File): Bitmap? {
+    if (!file.isFile) return null
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+    var sample = 1
+    while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > 2200) {
+        sample *= 2
+    }
+    return BitmapFactory.decodeFile(
+        file.absolutePath,
+        BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+    )
+}
+
 private fun Drawable.toBitmap(): Bitmap {
     val width = intrinsicWidth.coerceAtLeast(1).coerceAtMost(192)
     val height = intrinsicHeight.coerceAtLeast(1).coerceAtMost(192)
