@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">iLauncher</string>
+    <string name="wallpaper_name">iLauncher Depth Wallpaper</string>
+    <string name="wallpaper_description">Personal photo wallpaper with local depth mapping and gyroscope-driven motion.</string>
 </resources>
