@@ -26,13 +26,19 @@ class GyroscopeTiltSensor(context: Context) : SensorEventListener {
     private val orientation = FloatArray(3)
     private var smoothedX = 0f
     private var smoothedY = 0f
+    @Volatile private var isRunning = false
 
+    @Synchronized
     fun start() {
-        sensor?.let { manager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
+        if (isRunning) return
+        sensor?.let { isRunning = manager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME) }
     }
 
+    @Synchronized
     fun stop() {
+        if (!isRunning) return
         manager.unregisterListener(this)
+        isRunning = false
     }
 
     override fun onSensorChanged(event: SensorEvent) {
