@@ -11,11 +11,11 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window, true)
-        window.statusBarColor = android.graphics.Color.rgb(10, 12, 28)
-        window.navigationBarColor = android.graphics.Color.rgb(10, 12, 28)
+        window.statusBarColor = android.graphics.Color.rgb(106, 127, 198)
+        window.navigationBarColor = android.graphics.Color.rgb(240, 185, 201)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
-            isAppearanceLightNavigationBars = false
+            isAppearanceLightNavigationBars = true
         }
         setContent {
             ILauncherTheme {
