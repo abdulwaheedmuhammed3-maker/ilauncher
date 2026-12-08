@@ -92,6 +92,7 @@ object DepthEstimator {
             check(temporary.length() > 10_000_000L) {
                 "The downloaded depth model is incomplete. Please retry."
             }
+            if (destination.exists()) destination.delete()
             check(temporary.renameTo(destination)) {
                 "The depth model could not be saved to app storage."
             }
