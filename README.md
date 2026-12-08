@@ -32,6 +32,19 @@ The MTZ package must be built and tested against the exact Xiaomi device, ROM re
 
 Initial compatibility target: Xiaomi 15T Global (MIXM). The launcher is a standard Android HOME app and should remain usable on other compatible Android devices. Native MTZ resources will be tested separately against the target HyperOS build.
 
+## Verified development target
+
+The initial physical-device target supplied for the project is:
+
+- Device: Xiaomi 15T
+- ROM: Global (MIXM)
+- HyperOS: `3.0.304.0.WOEMIXM` (C11)
+- Android: 16
+- Android security update: 2026-10-01
+- Xiaomi Themes app: `3.0.5.16-global`
+
+The Themes app version is not listed in the current independently maintained MTZ Studio compatibility matrix, so local MTZ import is treated as **unverified** until the native import surface is checked on this exact device. Do not assume compatibility merely from the numeric version or Global suffix.
+
 ## Build
 
 Open the project in Android Studio or use **Actions → Android debug APK** and download the `ilauncher-debug-apk` artifact.
