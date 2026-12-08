@@ -105,6 +105,7 @@ fun LauncherApp() {
     var depthError by remember { mutableStateOf<String?>(null) }
     var parallaxStrength by rememberSaveable { mutableFloatStateOf(wallpaperPreferences.strength) }
     var wallpaperBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var systemLiveWallpaperActive by remember { mutableStateOf(isILauncherLiveWallpaperActive(context)) }
     val tiltSensor = remember { GyroscopeTiltSensor(context) }
     var homeTiltX by remember { mutableFloatStateOf(0f) }
     var homeTiltY by remember { mutableFloatStateOf(0f) }
@@ -152,6 +153,7 @@ fun LauncherApp() {
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
                     scope.launch { installedApps = loadApps() }
+                    systemLiveWallpaperActive = isILauncherLiveWallpaperActive(context)
                     tiltSensor.start()
                 }
                 Lifecycle.Event.ON_PAUSE -> tiltSensor.stop()
@@ -315,10 +317,10 @@ fun LauncherApp() {
                 )
             }
     ) {
-        if (wallpaperBitmap == null) {
+        if (wallpaperBitmap == null && !systemLiveWallpaperActive) {
             Box(Modifier.fillMaxSize().background(backgroundBrush))
         }
-        if (wallpaperBitmap != null) {
+        if (wallpaperBitmap != null && !systemLiveWallpaperActive) {
             Image(
                 bitmap = wallpaperBitmap!!.asImageBitmap(),
                 contentDescription = "Your selected wallpaper",
@@ -350,7 +352,16 @@ fun LauncherApp() {
                 .fillMaxSize()
                 .background(
                     Brush.radialGradient(
-                        colors = listOf(Color.White.copy(alpha = if (wallpaperBitmap == null) 0.34f else 0.10f), Color.Transparent),
+                        colors = listOf(
+                            Color.White.copy(
+                                alpha = when {
+                                    systemLiveWallpaperActive -> 0.02f
+                                    wallpaperBitmap != null -> 0.10f
+                                    else -> 0.34f
+                                }
+                            ),
+                            Color.Transparent
+                        ),
                         radius = 900f
                     )
                 )
@@ -1011,6 +1022,13 @@ private fun launchApp(context: Context, app: LaunchableApp) {
     }
     runCatching { context.startActivity(intent) }
         .onFailure { Toast.makeText(context, "Unable to open this app.", Toast.LENGTH_SHORT).show() }
+}
+
+private fun isILauncherLiveWallpaperActive(context: Context): Boolean {
+    return runCatching {
+        WallpaperManager.getInstance(context).wallpaperInfo?.serviceName ==
+            ParallaxWallpaperService::class.java.name
+    }.getOrDefault(false)
 }
 
 private fun decodeWallpaperPreview(file: File): Bitmap? {
