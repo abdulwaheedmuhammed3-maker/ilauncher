@@ -27,8 +27,12 @@ object DepthEstimator {
     const val MODEL_FILE_NAME = "depthanythingv2-vits-dynamic-quant.onnx"
     const val INPUT_SIZE = 518
 
-    private const val MODEL_URL =
-        "https://media.githubusercontent.com/media/combatwombat/tiefling/main/site/public/models/depthanythingv2-vits-dynamic-quant.onnx"
+    private val MODEL_URLS = listOf(
+        // Public quantized V2 model URL documented by DepthAnything-on-Browser.
+        "https://cdn.glitch.me/0f5359e2-6022-421b-88f7-13e276d0fb33/$MODEL_FILE_NAME",
+        // Repository-hosted copy is the fallback if the CDN is unavailable.
+        "https://raw.githubusercontent.com/combatwombat/tiefling/main/site/public/models/$MODEL_FILE_NAME"
+    )
 
     fun isModelDownloaded(context: Context): Boolean =
         modelFile(context).let { it.exists() && it.length() > 1_000_000L }
@@ -56,53 +60,79 @@ object DepthEstimator {
         onProgress: (downloaded: Long, total: Long) -> Unit
     ): File {
         val destination = modelFile(context)
-        if (destination.exists() && destination.length() > 1_000_000L) return destination
+        if (destination.exists() && destination.length() > MIN_MODEL_BYTES) return destination
 
         destination.parentFile?.mkdirs()
         val temporary = File(destination.parentFile, "$MODEL_FILE_NAME.part")
-        temporary.delete()
+        val failures = mutableListOf<String>()
 
-        val connection = (URL(MODEL_URL).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 20_000
-            readTimeout = 120_000
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "iLauncher-LiquidGlass/0.4")
-        }
-
-        try {
-            connection.connect()
-            check(connection.responseCode in 200..299) {
-                "Depth model download failed (HTTP ${connection.responseCode})."
+        for (modelUrl in MODEL_URLS) {
+            temporary.delete()
+            val modelUrlObject = URL(modelUrl)
+            val connection = try {
+                modelUrlObject.openConnection() as HttpURLConnection
+            } catch (error: Exception) {
+                failures += modelUrlObject.host + ": " + (error.message ?: "connection error")
+                continue
             }
-            val total = connection.contentLengthLong
-            var downloaded = 0L
-            connection.inputStream.use { input ->
-                temporary.outputStream().buffered().use { output ->
-                    val buffer = ByteArray(64 * 1024)
-                    while (true) {
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        output.write(buffer, 0, count)
-                        downloaded += count
-                        onProgress(downloaded, total)
+
+            try {
+                connection.connectTimeout = 30_000
+                connection.readTimeout = 180_000
+                connection.requestMethod = "GET"
+                connection.instanceFollowRedirects = true
+                connection.setRequestProperty("User-Agent", "iLauncher-LiquidGlass/0.4")
+                connection.setRequestProperty("Accept", "application/octet-stream")
+                connection.connect()
+
+                val status = connection.responseCode
+                if (status !in 200..299) {
+                    failures += modelUrlObject.host + ": HTTP " + status
+                    continue
+                }
+
+                val total = connection.contentLengthLong
+                var downloaded = 0L
+                connection.inputStream.use { input ->
+                    temporary.outputStream().buffered().use { output ->
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            downloaded += count
+                            onProgress(downloaded, total)
+                        }
                     }
                 }
+
+                if (temporary.length() <= MIN_MODEL_BYTES) {
+                    failures += modelUrlObject.host + ": incomplete model file (" + temporary.length() + " bytes)"
+                    temporary.delete()
+                    continue
+                }
+
+                if (destination.exists() && !destination.delete()) {
+                    failures += "Could not replace the previous cached model"
+                    temporary.delete()
+                    continue
+                }
+                check(temporary.renameTo(destination)) {
+                    "The depth model could not be saved to app storage."
+                }
+                return destination
+            } catch (error: Exception) {
+                temporary.delete()
+                failures += modelUrlObject.host + ": " + (error.message ?: error.javaClass.simpleName)
+            } finally {
+                connection.disconnect()
             }
-            check(temporary.length() > 10_000_000L) {
-                "The downloaded depth model is incomplete. Please retry."
-            }
-            if (destination.exists()) destination.delete()
-            check(temporary.renameTo(destination)) {
-                "The depth model could not be saved to app storage."
-            }
-        } catch (error: Exception) {
-            temporary.delete()
-            throw error
-        } finally {
-            connection.disconnect()
         }
-        return destination
+
+        temporary.delete()
+        throw IllegalStateException(
+            "Depth model download failed from all mirrors. " + failures.joinToString(" · ")
+        )
     }
 
     private fun decodeForDepth(file: File): Bitmap {
@@ -147,6 +177,17 @@ object DepthEstimator {
                 input[2 * planeSize + index] = Color.blue(color) / 255f
             }
 
+            val inputName = when {
+                "image" in session.inputNames -> "image"
+                "pixel_values" in session.inputNames -> "pixel_values"
+                else -> error("Unsupported depth model input: " + session.inputNames.joinToString())
+            }
+            val outputName = when {
+                "depth" in session.outputNames -> "depth"
+                "predicted_depth" in session.outputNames -> "predicted_depth"
+                else -> error("Unsupported depth model output: " + session.outputNames.joinToString())
+            }
+
             val tensor = OnnxTensor.createTensor(
                 env,
                 FloatBuffer.wrap(input),
@@ -154,8 +195,8 @@ object DepthEstimator {
             )
 
             val rawDepth = tensor.use {
-                session.run(mapOf("image" to tensor)).use { result ->
-                    val outputTensor = result["depth"].get() as OnnxTensor
+                session.run(mapOf(inputName to tensor)).use { result ->
+                    val outputTensor = result[outputName].get() as OnnxTensor
                     outputTensor.use {
                         val raw = outputTensor.value as Array<Array<FloatArray>>
                         raw[0].flatMap { row -> row.asIterable() }.toFloatArray()
