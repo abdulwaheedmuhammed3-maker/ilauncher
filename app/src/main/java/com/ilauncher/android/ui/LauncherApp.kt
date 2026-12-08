@@ -1,6 +1,9 @@
 package com.ilauncher.android.ui
 
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.os.Build
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -59,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -85,6 +89,17 @@ private data class LaunchableApp(
     val icon: Drawable
 )
 
+private data class NuviaIslandEvent(
+    val key: String,
+    val appPackage: String,
+    val appName: String,
+    val title: String,
+    val message: String
+)
+
+private const val NUVIA_ISLAND_ACTION = "com.ilauncher.android.action.NUVIA_ISLAND_EVENT"
+private const val NUVIA_PACKAGE = "com.nuvia.app"
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun LauncherApp() {
@@ -106,6 +121,8 @@ fun LauncherApp() {
     var parallaxStrength by rememberSaveable { mutableFloatStateOf(wallpaperPreferences.strength) }
     var wallpaperBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var systemLiveWallpaperActive by remember { mutableStateOf(isILauncherLiveWallpaperActive(context)) }
+    var nuviaIslandEvent by remember { mutableStateOf<NuviaIslandEvent?>(null) }
+    var nuviaIslandExpanded by rememberSaveable { mutableStateOf(false) }
     val tiltSensor = remember { GyroscopeTiltSensor(context) }
     var homeTiltX by remember { mutableFloatStateOf(0f) }
     var homeTiltY by remember { mutableFloatStateOf(0f) }
@@ -144,6 +161,66 @@ fun LauncherApp() {
     }
 
     LaunchedEffect(Unit) { installedApps = loadApps() }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                if (intent?.action != NUVIA_ISLAND_ACTION) return
+
+                // On Android 14+, reject broadcasts not sent by the installed Nuvia app.
+                if (Build.VERSION.SDK_INT >= 34) {
+                    val senderUid = sentFromUid
+                    val senderPackages = if (senderUid >= 0) {
+                        context.packageManager.getPackagesForUid(senderUid).orEmpty()
+                    } else {
+                        emptyArray()
+                    }
+                    if (NUVIA_PACKAGE !in senderPackages) return
+                }
+
+                when (intent.getStringExtra("event")) {
+                    "show" -> {
+                        val key = intent.getStringExtra("key").orEmpty()
+                        val appPackage = intent.getStringExtra("app_package").orEmpty()
+                        if (key.isBlank() || appPackage.isBlank()) return
+                        nuviaIslandEvent = NuviaIslandEvent(
+                            key = key,
+                            appPackage = appPackage,
+                            appName = intent.getStringExtra("app_name").orEmpty(),
+                            title = intent.getStringExtra("title").orEmpty(),
+                            message = intent.getStringExtra("message").orEmpty()
+                        )
+                        nuviaIslandExpanded = true
+                    }
+                    "dismiss" -> {
+                        val key = intent.getStringExtra("key").orEmpty()
+                        if (nuviaIslandEvent?.key == key) {
+                            nuviaIslandEvent = null
+                            nuviaIslandExpanded = false
+                        }
+                    }
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(NUVIA_ISLAND_ACTION),
+            ContextCompat.RECEIVER_EXPORTED
+        )
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
+    LaunchedEffect(nuviaIslandEvent?.key, nuviaIslandEvent?.title, nuviaIslandEvent?.message) {
+        val currentKey = nuviaIslandEvent?.key ?: return@LaunchedEffect
+        nuviaIslandExpanded = true
+        delay(6_500)
+        if (nuviaIslandEvent?.key == currentKey) {
+            nuviaIslandExpanded = false
+        }
+    }
+
     DisposableEffect(lifecycleOwner, tiltSensor) {
         tiltSensor.onTilt = { tilt ->
             homeTiltX = tilt.x
@@ -374,14 +451,32 @@ fun LauncherApp() {
                 .padding(horizontal = 19.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().height(40.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                contentAlignment = Alignment.Center
             ) {
+                NuviaDynamicIsland(
+                    event = nuviaIslandEvent,
+                    expanded = nuviaIslandExpanded,
+                    onClick = {
+                        val targetPackage = if (nuviaIslandExpanded) {
+                            nuviaIslandEvent?.appPackage ?: NUVIA_PACKAGE
+                        } else {
+                            NUVIA_PACKAGE
+                        }
+                        val launchIntent = context.packageManager.getLaunchIntentForPackage(targetPackage)
+                        if (launchIntent != null) {
+                            context.startActivity(launchIntent)
+                        } else {
+                            Toast.makeText(context, "Install Nuvia to use its Dynamic Island.", Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.Center)
+                )
                 IconButton(
                     onClick = { showSettings = true },
                     modifier = Modifier
+                        .align(Alignment.CenterEnd)
                         .size(34.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.16f))
@@ -553,6 +648,94 @@ private val liquidWallpapers = listOf(
     listOf(Color(0xFF6D568D), Color(0xFFB58EBC), Color(0xFFF0C7D5)),
     listOf(Color(0xFF3E627D), Color(0xFF7FA6B9), Color(0xFFD4DFE3))
 )
+
+@Composable
+private fun NuviaDynamicIsland(
+    event: NuviaIslandEvent?,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val iconPackage = if (expanded && event != null) event.appPackage else NUVIA_PACKAGE
+    val appIcon = remember(iconPackage) {
+        runCatching {
+            context.packageManager.getApplicationIcon(iconPackage).toBitmap().asImageBitmap()
+        }.getOrNull()
+    }
+    val width = if (expanded && event != null) 236.dp else 116.dp
+
+    Row(
+        modifier = modifier
+            .width(width)
+            .height(if (expanded && event != null) 46.dp else 34.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color.Black)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (appIcon != null) {
+            Image(
+                bitmap = appIcon,
+                contentDescription = if (expanded) event?.appName else "Nuvia",
+                modifier = Modifier.size(if (expanded) 25.dp else 20.dp).clip(CircleShape)
+            )
+        } else {
+            Box(
+                Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF7C6CF2))
+            )
+        }
+
+        Spacer(Modifier.width(8.dp))
+        if (expanded && event != null) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    event.appName.ifBlank { "Nuvia" },
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    event.title.ifBlank { event.message },
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSize = 9.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF38D9A9))
+            )
+        } else {
+            Text(
+                "Nuvia",
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.width(5.dp))
+            Box(
+                Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF38D9A9))
+            )
+        }
+    }
+}
 
 @Composable
 private fun GlassWidget(
