@@ -1,6 +1,9 @@
 package com.ilauncher.android.ui
 
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.os.Build
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -59,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -85,6 +89,17 @@ private data class LaunchableApp(
     val icon: Drawable
 )
 
+private data class NuviaIslandEvent(
+    val key: String,
+    val appPackage: String,
+    val appName: String,
+    val title: String,
+    val message: String
+)
+
+private const val NUVIA_ISLAND_ACTION = "com.ilauncher.android.action.NUVIA_ISLAND_EVENT"
+private const val NUVIA_PACKAGE = "com.nuvia.app"
+
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 fun LauncherApp() {
@@ -106,6 +121,8 @@ fun LauncherApp() {
     var parallaxStrength by rememberSaveable { mutableFloatStateOf(wallpaperPreferences.strength) }
     var wallpaperBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var systemLiveWallpaperActive by remember { mutableStateOf(isILauncherLiveWallpaperActive(context)) }
+    var nuviaIslandEvent by remember { mutableStateOf<NuviaIslandEvent?>(null) }
+    var nuviaIslandExpanded by rememberSaveable { mutableStateOf(false) }
     val tiltSensor = remember { GyroscopeTiltSensor(context) }
     var homeTiltX by remember { mutableFloatStateOf(0f) }
     var homeTiltY by remember { mutableFloatStateOf(0f) }
@@ -144,6 +161,66 @@ fun LauncherApp() {
     }
 
     LaunchedEffect(Unit) { installedApps = loadApps() }
+    DisposableEffect(context) {
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(receiverContext: Context?, intent: Intent?) {
+                if (intent?.action != NUVIA_ISLAND_ACTION) return
+
+                // On Android 14+, reject broadcasts not sent by the installed Nuvia app.
+                if (Build.VERSION.SDK_INT >= 34) {
+                    val senderUid = sentFromUid
+                    val senderPackages = if (senderUid >= 0) {
+                        context.packageManager.getPackagesForUid(senderUid).orEmpty()
+                    } else {
+                        emptyArray()
+                    }
+                    if (NUVIA_PACKAGE !in senderPackages) return
+                }
+
+                when (intent.getStringExtra("event")) {
+                    "show" -> {
+                        val key = intent.getStringExtra("key").orEmpty()
+                        val appPackage = intent.getStringExtra("app_package").orEmpty()
+                        if (key.isBlank() || appPackage.isBlank()) return
+                        nuviaIslandEvent = NuviaIslandEvent(
+                            key = key,
+                            appPackage = appPackage,
+                            appName = intent.getStringExtra("app_name").orEmpty(),
+                            title = intent.getStringExtra("title").orEmpty(),
+                            message = intent.getStringExtra("message").orEmpty()
+                        )
+                        nuviaIslandExpanded = true
+                    }
+                    "dismiss" -> {
+                        val key = intent.getStringExtra("key").orEmpty()
+                        if (nuviaIslandEvent?.key == key) {
+                            nuviaIslandEvent = null
+                            nuviaIslandExpanded = false
+                        }
+                    }
+                }
+            }
+        }
+        ContextCompat.registerReceiver(
+            context,
+            receiver,
+            IntentFilter(NUVIA_ISLAND_ACTION),
+            ContextCompat.RECEIVER_EXPORTED
+        )
+        onDispose {
+            runCatching { context.unregisterReceiver(receiver) }
+        }
+    }
+
+    LaunchedEffect(nuviaIslandEvent?.key, nuviaIslandEvent?.title, nuviaIslandEvent?.message) {
+        val currentKey = nuviaIslandEvent?.key ?: return@LaunchedEffect
+        nuviaIslandExpanded = true
+        delay(6_500)
+        if (nuviaIslandEvent?.key == currentKey) {
+            nuviaIslandExpanded = false
+        }
+    }
+
     DisposableEffect(lifecycleOwner, tiltSensor) {
         tiltSensor.onTilt = { tilt ->
             homeTiltX = tilt.x
@@ -374,14 +451,32 @@ fun LauncherApp() {
                 .padding(horizontal = 19.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth().height(40.dp),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
+            Box(
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                contentAlignment = Alignment.Center
             ) {
+                NuviaDynamicIsland(
+                    event = nuviaIslandEvent,
+                    expanded = nuviaIslandExpanded,
+                    onClick = {
+                        val targetPackage = if (nuviaIslandExpanded) {
+                            nuviaIslandEvent?.appPackage ?: NUVIA_PACKAGE
+                        } else {
+                            NUVIA_PACKAGE
+                        }
+                        val launchIntent = context.packageManager.getLaunchIntentForPackage(targetPackage)
+                        if (launchIntent != null) {
+                            context.startActivity(launchIntent)
+                        } else {
+                            Toast.makeText(context, "Install Nuvia to use its Dynamic Island.", Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    modifier = Modifier.align(Alignment.Center)
+                )
                 IconButton(
                     onClick = { showSettings = true },
                     modifier = Modifier
+                        .align(Alignment.CenterEnd)
                         .size(34.dp)
                         .clip(CircleShape)
                         .background(Color.White.copy(alpha = 0.16f))
@@ -553,6 +648,94 @@ private val liquidWallpapers = listOf(
     listOf(Color(0xFF6D568D), Color(0xFFB58EBC), Color(0xFFF0C7D5)),
     listOf(Color(0xFF3E627D), Color(0xFF7FA6B9), Color(0xFFD4DFE3))
 )
+
+@Composable
+private fun NuviaDynamicIsland(
+    event: NuviaIslandEvent?,
+    expanded: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val iconPackage = if (expanded && event != null) event.appPackage else NUVIA_PACKAGE
+    val appIcon = remember(iconPackage) {
+        runCatching {
+            context.packageManager.getApplicationIcon(iconPackage).toBitmap().asImageBitmap()
+        }.getOrNull()
+    }
+    val width = if (expanded && event != null) 236.dp else 116.dp
+
+    Row(
+        modifier = modifier
+            .width(width)
+            .height(if (expanded && event != null) 46.dp else 34.dp)
+            .clip(RoundedCornerShape(24.dp))
+            .background(Color.Black)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 11.dp, vertical = 5.dp),
+        horizontalArrangement = Arrangement.Center,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (appIcon != null) {
+            Image(
+                bitmap = appIcon,
+                contentDescription = if (expanded) event?.appName else "Nuvia",
+                modifier = Modifier.size(if (expanded) 25.dp else 20.dp).clip(CircleShape)
+            )
+        } else {
+            Box(
+                Modifier
+                    .size(9.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF7C6CF2))
+            )
+        }
+
+        Spacer(Modifier.width(8.dp))
+        if (expanded && event != null) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(
+                    event.appName.ifBlank { "Nuvia" },
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    event.title.ifBlank { event.message },
+                    color = Color.White.copy(alpha = 0.82f),
+                    fontSize = 9.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF38D9A9))
+            )
+        } else {
+            Text(
+                "Nuvia",
+                color = Color.White,
+                fontSize = 10.sp,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.width(5.dp))
+            Box(
+                Modifier
+                    .size(5.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFF38D9A9))
+            )
+        }
+    }
+}
 
 @Composable
 private fun GlassWidget(
@@ -733,169 +916,188 @@ private fun LauncherSettings(
             .fillMaxSize()
             .background(Color(0xA9001528))
             .windowInsetsPadding(WindowInsets.safeDrawing)
-            .padding(18.dp),
+            .padding(10.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
             Modifier
                 .fillMaxWidth()
-                .heightIn(max = 720.dp)
+                .fillMaxHeight(0.94f)
                 .clip(RoundedCornerShape(30.dp))
-                .background(Color(0xF2F5F7FB))
+                .background(Color(0xF7F5F7FB))
                 .border(1.dp, Color.White, RoundedCornerShape(30.dp))
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(15.dp)
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column {
-                    Text("iLauncher", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Light)
-                    Text("Liquid Glass · Wallpaper Studio", color = SoftInk, fontSize = 12.sp)
-                }
-                Spacer(Modifier.weight(1f))
-                IconButton(onClick = onClose) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close settings", tint = Ink)
-                }
-            }
-
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("App names", color = Ink, fontSize = 15.sp)
-                    Text("Show labels below icons", color = SoftInk, fontSize = 12.sp)
-                }
-                Switch(checked = showLabels, onCheckedChange = onLabelsChange)
-            }
-
-            Text("YOUR WALLPAPER", color = SoftInk, fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
-            Box(
+            Column(
                 Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .height(170.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFFB9C8F4), Color(0xFFECC9DE), Color(0xFFF7E7D6))))
-                    .border(1.dp, Color.White, RoundedCornerShape(22.dp)),
-                contentAlignment = Alignment.Center
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(13.dp)
             ) {
-                if (wallpaperBitmap != null) {
-                    Image(
-                        bitmap = wallpaperBitmap.asImageBitmap(),
-                        contentDescription = "Selected wallpaper preview",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize()
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column {
+                        Text("iLauncher", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Light)
+                        Text("Liquid Glass · Wallpaper Studio", color = SoftInk, fontSize = 12.sp)
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(onClick = onClose) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close settings", tint = Ink)
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("App names", color = Ink, fontSize = 15.sp)
+                        Text("Show labels below icons", color = SoftInk, fontSize = 12.sp)
+                    }
+                    Switch(checked = showLabels, onCheckedChange = onLabelsChange)
+                }
+
+                Text("YOUR WALLPAPER", color = SoftInk, fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
+                Box(
+                    Modifier
+                        .fillMaxWidth()
+                        .height(150.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Brush.linearGradient(listOf(Color(0xFFB9C8F4), Color(0xFFECC9DE), Color(0xFFF7E7D6))))
+                        .border(1.dp, Color.White, RoundedCornerShape(22.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (wallpaperBitmap != null) {
+                        Image(
+                            bitmap = wallpaperBitmap.asImageBitmap(),
+                            contentDescription = "Selected wallpaper preview",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                        Box(
+                            Modifier.fillMaxSize().background(
+                                Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f)))
+                            ),
+                            contentAlignment = Alignment.BottomStart
+                        ) {
+                            Text("Selected photo", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+                        }
+                    } else {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color.White, modifier = Modifier.size(34.dp))
+                            Spacer(Modifier.height(7.dp))
+                            Text("Choose any photo from your gallery", color = Ink, fontSize = 13.sp)
+                            Text("Portraits, landscapes and your own images", color = SoftInk, fontSize = 11.sp)
+                        }
+                    }
+                }
+                Button(
+                    onClick = onChoosePhoto,
+                    enabled = !isSavingPhoto,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5379C8))
+                ) {
+                    Text(if (isSavingPhoto) "Adding your photo…" else if (hasWallpaper) "Choose another photo" else "Choose from gallery")
+                }
+
+                Divider(color = Color(0xFFE1E5EC))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Depth & motion", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                        Text(
+                            if (depthReady) "Depth map ready · foreground and background move separately"
+                            else "Create a depth map from this photo for a stronger 3D effect",
+                            color = SoftInk,
+                            fontSize = 11.sp
+                        )
+                    }
+                    Text(
+                        if (depthReady) "READY" else "3D",
+                        color = if (depthReady) Color(0xFF26845D) else Color(0xFF5275BD),
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold
                     )
-                    Box(
-                        Modifier.fillMaxSize().background(
-                            Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f)))
-                        ),
-                        contentAlignment = Alignment.BottomStart
-                    ) {
-                        Text("Selected photo", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+                }
+
+                if (isGeneratingDepth) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        LinearProgressIndicator(
+                            progress = depthProgress,
+                            modifier = Modifier.fillMaxWidth(),
+                            color = Color(0xFF5379C8),
+                            trackColor = Color(0xFFDDE4F2)
+                        )
+                        Text(
+                            if (depthProgress < 0.02f) "Preparing the on-device depth model…" else "Downloading model: " + (depthProgress * 100).toInt().toString() + "%",
+                            color = SoftInk,
+                            fontSize = 11.sp
+                        )
                     }
                 } else {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color.White, modifier = Modifier.size(34.dp))
-                        Spacer(Modifier.height(7.dp))
-                        Text("Choose any photo from your gallery", color = Ink, fontSize = 13.sp)
-                        Text("Portraits, landscapes and your own images", color = SoftInk, fontSize = 11.sp)
+                    OutlinedButton(
+                        onClick = onGenerateDepth,
+                        enabled = hasWallpaper,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp)
+                    ) {
+                        Text(if (depthReady) "Rebuild depth map" else "Generate 3D depth effect")
                     }
                 }
-            }
-            Button(
-                onClick = onChoosePhoto,
-                enabled = !isSavingPhoto,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5379C8))
-            ) {
-                Text(if (isSavingPhoto) "Adding your photo…" else if (hasWallpaper) "Choose another photo" else "Choose from gallery")
+
+                if (!depthReady) {
+                    Text(
+                        "The depth model downloads once. Your photo is processed on this phone and is not uploaded.",
+                        color = SoftInk,
+                        fontSize = 11.sp
+                    )
+                }
+                if (!depthError.isNullOrBlank()) {
+                    Text(depthError, color = Color(0xFFB33B45), fontSize = 11.sp)
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                        Text("Motion intensity", color = Ink, fontSize = 13.sp)
+                        Text(
+                            (parallaxStrength / 0.12f * 100).toInt().toString() + "%",
+                            color = Color(0xFF5275BD),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Slider(
+                        value = parallaxStrength,
+                        onValueChange = onStrengthChange,
+                        valueRange = 0.01f..0.12f,
+                        colors = SliderDefaults.colors(
+                            thumbColor = Color(0xFF5379C8),
+                            activeTrackColor = Color(0xFF5379C8)
+                        )
+                    )
+                    Text("Tilt your phone to see the depth shift. Motion is smoothed to avoid jitter.", color = SoftInk, fontSize = 11.sp)
+                }
             }
 
             Divider(color = Color(0xFFE1E5EC))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Depth & motion", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Medium)
-                    Text(
-                        if (depthReady) "Depth map ready · foreground and background move separately"
-                        else "Create a depth map from this photo for a stronger 3D effect",
-                        color = SoftInk,
-                        fontSize = 11.sp
-                    )
-                }
-                Text(if (depthReady) "READY" else "3D", color = if (depthReady) Color(0xFF26845D) else Color(0xFF5275BD), fontSize = 10.sp, fontWeight = FontWeight.Bold)
-            }
-
-            if (isGeneratingDepth) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LinearProgressIndicator(
-                        progress = depthProgress,
-                        modifier = Modifier.fillMaxWidth(),
-                        color = Color(0xFF5379C8),
-                        trackColor = Color(0xFFDDE4F2)
-                    )
-                    Text(
-                        if (depthProgress < 0.02f) "Preparing the on-device depth model…" else "Downloading model: ${(depthProgress * 100).toInt()}%",
-                        color = SoftInk,
-                        fontSize = 11.sp
-                    )
-                }
-            } else {
-                OutlinedButton(
-                    onClick = onGenerateDepth,
-                    enabled = hasWallpaper,
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp)
-                ) {
-                    Text(if (depthReady) "Rebuild depth map" else "Generate 3D depth effect")
-                }
-            }
-
-            if (!depthReady) {
-                Text(
-                    "The first depth setup downloads an approximately 26 MB AI model once. Your chosen photo is processed on this phone and is not uploaded.",
-                    color = SoftInk,
-                    fontSize = 11.sp
-                )
-            }
-            if (!depthError.isNullOrBlank()) {
-                Text(depthError, color = Color(0xFFB33B45), fontSize = 11.sp)
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Motion intensity", color = Ink, fontSize = 13.sp)
-                    Text("${(parallaxStrength / 0.12f * 100).toInt()}%", color = Color(0xFF5275BD), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                }
-                Slider(
-                    value = parallaxStrength,
-                    onValueChange = onStrengthChange,
-                    valueRange = 0.01f..0.12f,
-                    colors = SliderDefaults.colors(
-                        thumbColor = Color(0xFF5379C8),
-                        activeTrackColor = Color(0xFF5379C8)
-                    )
-                )
-                Text("Tilt your phone to see the depth shift. Motion is smoothed to avoid jitter.", color = SoftInk, fontSize = 11.sp)
-            }
-
-            Button(
-                onClick = onApplyMovingWallpaper,
-                enabled = hasWallpaper && !isSavingPhoto && !isGeneratingDepth,
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF202F54))
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
             ) {
-                Text("Set as moving wallpaper", fontWeight = FontWeight.SemiBold)
+                Button(
+                    onClick = onApplyMovingWallpaper,
+                    enabled = hasWallpaper && !isSavingPhoto && !isGeneratingDepth,
+                    modifier = Modifier.fillMaxWidth().height(50.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF202F54))
+                ) {
+                    Text("Set as moving wallpaper", fontWeight = FontWeight.SemiBold)
+                }
+                Text(
+                    "Choose Home screen, Lock screen or both in Android's wallpaper preview when supported.",
+                    color = SoftInk,
+                    fontSize = 10.sp
+                )
             }
-            Text(
-                "Android opens the wallpaper preview. Choose Home screen, Lock screen or both when your HyperOS version offers those options. The depth engine creates motion; Xiaomi's own lock-screen clock-overlap effect remains dependent on its native lock-screen style.",
-                color = SoftInk,
-                fontSize = 11.sp
-            )
-            Text(
-                "Swipe up for App Library. Swipe down from the upper-right corner for Control Centre.",
-                color = SoftInk,
-                fontSize = 11.sp
-            )
         }
     }
 }

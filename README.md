@@ -56,6 +56,15 @@ The Themes app version is not listed in the current independently maintained MTZ
 
 The depth model is fetched from the public model distribution endpoint only after the user explicitly starts depth generation. See [depth-model notices](DEPTH_MODEL_NOTICES.md) for attribution and licensing details.
 
+## Nuvia Dynamic Island integration
+
+When Nuvia is installed alongside iLauncher, Nuvia sends explicit, package-targeted notification events to iLauncher. The launcher renders a compact black Dynamic Island-style capsule on the home screen and briefly expands it with the originating app's icon, app name and notification text.
+
+- The idle capsule opens Nuvia. An expanded notification capsule opens the originating app when available.
+- Nuvia remains the owner of Xiaomi's native HyperOS Focus Notification / HyperIsland protocol. The launcher capsule is a companion view, not a second notification listener.
+- If Nuvia is missing or its notification listener is not enabled, iLauncher keeps a simple idle Nuvia capsule and continues to work as a launcher.
+- The bridge passes event text locally between the two apps; no notification data is sent to a server.
+
 ## Build
 
 Open the project in Android Studio or use **Actions → Android debug APK** and download the `ilauncher-debug-apk` artifact.
