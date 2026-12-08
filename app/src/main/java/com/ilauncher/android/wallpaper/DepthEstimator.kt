@@ -28,7 +28,7 @@ object DepthEstimator {
     const val INPUT_SIZE = 518
 
     private const val MODEL_URL =
-        "https://media.githubusercontent.com/media/combatwombat/tiefling/main/site/public/models/depthanythingv2-vits-dynamic-quant.onnx"
+        "https://raw.githubusercontent.com/combatwombat/tiefling/main/site/public/models/depthanythingv2-vits-dynamic-quant.onnx"
 
     fun isModelDownloaded(context: Context): Boolean =
         modelFile(context).let { it.exists() && it.length() > 1_000_000L }
