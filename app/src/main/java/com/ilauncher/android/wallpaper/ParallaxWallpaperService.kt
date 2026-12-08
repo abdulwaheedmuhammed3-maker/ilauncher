@@ -148,7 +148,7 @@ class ParallaxWallpaperService : WallpaperService() {
             BitmapFactory.decodeFile(file.absolutePath, bounds)
             if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
             var sample = 1
-            while (maxOf(bounds.outWidth / (sample * 2), bounds.outHeight / (sample * 2)) > MAX_TEXTURE_DIMENSION) {
+            while (maxOf(bounds.outWidth / sample, bounds.outHeight / sample) > MAX_TEXTURE_DIMENSION) {
                 sample *= 2
             }
             return BitmapFactory.decodeFile(
