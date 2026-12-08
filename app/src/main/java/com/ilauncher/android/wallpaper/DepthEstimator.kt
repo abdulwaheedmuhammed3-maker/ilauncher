@@ -26,6 +26,7 @@ import kotlin.math.min
 object DepthEstimator {
     const val MODEL_FILE_NAME = "depthanythingv2-vits-dynamic-quant.onnx"
     const val INPUT_SIZE = 518
+    private const val MIN_MODEL_BYTES = 10_000_000L
 
     private val MODEL_URLS = listOf(
         // Public quantized V2 model URL documented by DepthAnything-on-Browser.
@@ -35,7 +36,7 @@ object DepthEstimator {
     )
 
     fun isModelDownloaded(context: Context): Boolean =
-        modelFile(context).let { it.exists() && it.length() > 1_000_000L }
+        modelFile(context).let { it.exists() && it.length() > MIN_MODEL_BYTES }
 
     suspend fun generateDepthMap(
         context: Context,
