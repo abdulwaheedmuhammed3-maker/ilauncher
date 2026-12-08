@@ -20,6 +20,7 @@ class GyroscopeTiltSensor(context: Context) : SensorEventListener {
     @Volatile var currentTilt: Tilt = Tilt()
         private set
     val isAvailable: Boolean get() = sensor != null
+    @Volatile var onTilt: ((Tilt) -> Unit)? = null
 
     private val rotationMatrix = FloatArray(9)
     private val orientation = FloatArray(3)
@@ -45,7 +46,9 @@ class GyroscopeTiltSensor(context: Context) : SensorEventListener {
         val alpha = 0.16f
         smoothedX += (targetX - smoothedX) * alpha
         smoothedY += (targetY - smoothedY) * alpha
-        currentTilt = Tilt(smoothedX, smoothedY)
+        val tilt = Tilt(smoothedX, smoothedY)
+        currentTilt = tilt
+        onTilt?.invoke(tilt)
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
