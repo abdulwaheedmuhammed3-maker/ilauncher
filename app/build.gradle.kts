@@ -39,11 +39,6 @@ android {
         compose = true
     }
 
-    packaging {
-        jniLibs {
-            keepDebugSymbols += "**/*.so"
-        }
-    }
 }
 
 dependencies {
