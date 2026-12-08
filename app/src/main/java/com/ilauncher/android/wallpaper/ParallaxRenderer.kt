@@ -82,7 +82,9 @@ class ParallaxRenderer {
         surfaceHeight = height.coerceAtLeast(1)
         display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
         check(display != EGL14.EGL_NO_DISPLAY) { "Unable to open EGL display." }
-        check(EGL14.eglInitialize(display, null, 0, null, 0)) { "Unable to initialise EGL." }
+        val eglMajor = IntArray(1)
+        val eglMinor = IntArray(1)
+        check(EGL14.eglInitialize(display, eglMajor, 0, eglMinor, 0)) { "Unable to initialise EGL." }
 
         val configAttributes = intArrayOf(
             EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
