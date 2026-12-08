@@ -537,6 +537,11 @@ fun LauncherApp() {
                 },
                 onGenerateDepth = { generateDepthMap() },
                 onApplyMovingWallpaper = { applyMovingWallpaper() },
+                onOpenNuvia = {
+                    val nuviaIntent = context.packageManager.getLaunchIntentForPackage("com.nuvia.app")
+                    if (nuviaIntent != null) context.startActivity(nuviaIntent)
+                    else Toast.makeText(context, "Install Nuvia to use its Dynamic Island.", Toast.LENGTH_LONG).show()
+                },
                 onClose = { showSettings = false }
             )
         }
@@ -726,6 +731,7 @@ private fun LauncherSettings(
     onChoosePhoto: () -> Unit,
     onGenerateDepth: () -> Unit,
     onApplyMovingWallpaper: () -> Unit,
+    onOpenNuvia: () -> Unit,
     onClose: () -> Unit
 ) {
     Box(
@@ -764,6 +770,23 @@ private fun LauncherSettings(
                     Text("Show labels below icons", color = SoftInk, fontSize = 12.sp)
                 }
                 Switch(checked = showLabels, onCheckedChange = onLabelsChange)
+            }
+
+            Divider(color = Color(0xFFE1E5EC))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Nuvia Dynamic Island", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Use Nuvia's native HyperOS island for calls, alerts and app notifications",
+                        color = SoftInk,
+                        fontSize = 11.sp
+                    )
+                }
+                Button(
+                    onClick = onOpenNuvia,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF202F54))
+                ) { Text("Open Nuvia") }
             }
 
             Text("YOUR WALLPAPER", color = SoftInk, fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
