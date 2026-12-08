@@ -275,9 +275,6 @@ fun LauncherApp() {
     val timeLabel = remember(now) {
         SimpleDateFormat("h:mm", Locale.getDefault()).format(Date(now))
     }
-    val shortDate = remember(now) {
-        SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(Date(now))
-    }
 
     BackHandler(enabled = showLibrary || showSettings || showControlCenter) {
         when {
@@ -368,26 +365,28 @@ fun LauncherApp() {
         )
 
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 19.dp),
+            modifier = Modifier
+                .fillMaxSize()
+                // HyperOS can draw transparent app content under the system bars.
+                // Consume both top and bottom safe areas so the status clock never
+                // collides with our widgets and the gesture pill never covers the dock.
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 19.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(5.dp))
             Row(
-                modifier = Modifier.fillMaxWidth().height(34.dp),
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+                horizontalArrangement = Arrangement.End,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = shortDate,
-                    color = Color.White.copy(alpha = 0.96f),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold
-                )
-                Spacer(Modifier.weight(1f))
                 IconButton(
                     onClick = { showSettings = true },
-                    modifier = Modifier.size(34.dp)
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.16f))
                 ) {
-                    Icon(Icons.Rounded.Settings, contentDescription = "Open controls", tint = Color.White)
+                    Icon(Icons.Rounded.Settings, contentDescription = "Open launcher settings", tint = Color.White)
                 }
             }
 
@@ -640,6 +639,7 @@ private fun AppLibrary(
         Modifier
             .fillMaxSize()
             .background(Color(0xEDF3F5F9))
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -732,6 +732,7 @@ private fun LauncherSettings(
         Modifier
             .fillMaxSize()
             .background(Color(0xA9001528))
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(18.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -906,6 +907,7 @@ private fun ControlCenter(onClose: () -> Unit) {
         Modifier
             .fillMaxSize()
             .background(Color(0xDDEBF0F7))
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 17.dp, vertical = 12.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
