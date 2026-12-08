@@ -2,14 +2,15 @@ package com.ilauncher.android.ui
 
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.drawable.Drawable
+import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.*
@@ -22,9 +23,16 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AirplanemodeActive
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.Bluetooth
+import androidx.compose.material.icons.rounded.Brightness6
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DarkMode
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material.icons.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -45,11 +53,16 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+
+private val Ink = Color(0xFF172033)
+private val SoftInk = Color(0xFF596477)
+private val GlassEdge = Color.White.copy(alpha = 0.52f)
 
 private data class LaunchableApp(
     val packageName: String,
@@ -66,10 +79,21 @@ fun LauncherApp() {
     val scope = rememberCoroutineScope()
     var showLibrary by rememberSaveable { mutableStateOf(false) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showControlCenter by rememberSaveable { mutableStateOf(false) }
     var showLabels by rememberSaveable { mutableStateOf(true) }
     var wallpaperIndex by rememberSaveable { mutableIntStateOf(0) }
     var searchText by rememberSaveable { mutableStateOf("") }
     var verticalDrag by remember { mutableFloatStateOf(0f) }
+    var gestureStartX by remember { mutableFloatStateOf(0f) }
+    var gestureStartY by remember { mutableFloatStateOf(0f) }
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(30_000)
+        }
+    }
 
     suspend fun loadApps(): List<LaunchableApp> = withContext(Dispatchers.IO) {
         val pm = context.packageManager
@@ -96,7 +120,6 @@ fun LauncherApp() {
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
-                // Refresh after returning from app install/uninstall or default-home settings.
                 scope.launch { installedApps = loadApps() }
             }
         }
@@ -105,7 +128,7 @@ fun LauncherApp() {
     }
 
     val pages = remember(installedApps) {
-        installedApps.chunked(16).ifEmpty { listOf(emptyList()) }
+        installedApps.chunked(20).ifEmpty { listOf(emptyList()) }
     }
     val pagerState = rememberPagerState(pageCount = { pages.size })
     val dockApps = remember(installedApps) {
@@ -124,60 +147,121 @@ fun LauncherApp() {
         }
     }
 
-    val gradients = listOf(
-        listOf(Color(0xFF090E24), Color(0xFF26244C), Color(0xFF514078)),
-        listOf(Color(0xFF101827), Color(0xFF173B59), Color(0xFF7A587F)),
-        listOf(Color(0xFF16102D), Color(0xFF3D2362), Color(0xFF9C5D76))
-    )
-    val backgroundBrush = Brush.linearGradient(gradients[wallpaperIndex % gradients.size])
+    val wallpaper = liquidWallpapers[wallpaperIndex % liquidWallpapers.size]
+    val backgroundBrush = Brush.linearGradient(wallpaper)
+    val dateLabel = remember(now) {
+        SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date(now))
+    }
+    val timeLabel = remember(now) {
+        SimpleDateFormat("h:mm", Locale.getDefault()).format(Date(now))
+    }
+    val shortDate = remember(now) {
+        SimpleDateFormat("EEE, d MMM", Locale.getDefault()).format(Date(now))
+    }
 
-    BackHandler(enabled = showLibrary || showSettings) {
-        if (showSettings) showSettings = false else showLibrary = false
+    BackHandler(enabled = showLibrary || showSettings || showControlCenter) {
+        when {
+            showControlCenter -> showControlCenter = false
+            showSettings -> showSettings = false
+            else -> showLibrary = false
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(backgroundBrush)
-            .pointerInput(showLibrary, showSettings) {
+            .pointerInput(showLibrary, showSettings, showControlCenter) {
                 detectVerticalDragGestures(
+                    onDragStart = { offset ->
+                        gestureStartX = offset.x
+                        gestureStartY = offset.y
+                        verticalDrag = 0f
+                    },
                     onVerticalDrag = { _, amount -> verticalDrag += amount },
                     onDragEnd = {
-                        if (verticalDrag < -70f && !showSettings) showLibrary = true
-                        if (verticalDrag > 90f && showLibrary) showLibrary = false
+                        val width = size.width.toFloat()
+                        val height = size.height.toFloat()
+                        when {
+                            verticalDrag > 70f &&
+                                gestureStartY < height * 0.20f &&
+                                gestureStartX > width * 0.52f &&
+                                !showSettings -> showControlCenter = true
+
+                            verticalDrag < -70f && !showSettings && !showControlCenter -> showLibrary = true
+                            verticalDrag > 90f && showLibrary -> showLibrary = false
+                        }
                         verticalDrag = 0f
-                    }
+                    },
+                    onDragCancel = { verticalDrag = 0f }
                 )
             }
     ) {
+        // Soft colour bloom behind the translucent surfaces.
+        Box(
+            Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.radialGradient(
+                        colors = listOf(Color.White.copy(alpha = 0.34f), Color.Transparent),
+                        radius = 900f
+                    )
+                )
+        )
+
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 20.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 19.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(5.dp))
             Row(
-                modifier = Modifier.fillMaxWidth().height(36.dp),
+                modifier = Modifier.fillMaxWidth().height(34.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = remember { SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date()) },
-                    color = Color.White,
-                    fontSize = 16.sp,
+                    text = shortDate,
+                    color = Color.White.copy(alpha = 0.96f),
+                    fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold
                 )
                 Spacer(Modifier.weight(1f))
-                IconButton(onClick = { showSettings = true }, modifier = Modifier.size(38.dp)) {
-                    Icon(Icons.Rounded.Settings, contentDescription = "Launcher settings", tint = Color.White)
+                IconButton(
+                    onClick = { showControlCenter = true },
+                    modifier = Modifier.size(34.dp)
+                ) {
+                    Icon(Icons.Rounded.Settings, contentDescription = "Open controls", tint = Color.White)
                 }
             }
 
             Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
-                ClockWidget(Modifier.weight(1f))
-                CalendarWidget(Modifier.weight(1f))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                GlassWidget(modifier = Modifier.weight(1.15f)) {
+                    Text("TODAY", color = Color.White.copy(alpha = 0.78f), fontSize = 9.sp, letterSpacing = 1.5.sp)
+                    Spacer(Modifier.height(5.dp))
+                    Text(timeLabel, color = Color.White, fontSize = 38.sp, fontWeight = FontWeight.Light, letterSpacing = (-1.5).sp)
+                    Text(dateLabel, color = Color.White.copy(alpha = 0.88f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                GlassWidget(modifier = Modifier.weight(0.85f)) {
+                    Text("CALENDAR", color = Color.White.copy(alpha = 0.78f), fontSize = 9.sp, letterSpacing = 1.2.sp)
+                    Spacer(Modifier.height(7.dp))
+                    Text(
+                        SimpleDateFormat("d", Locale.getDefault()).format(Date(now)),
+                        color = Color.White,
+                        fontSize = 39.sp,
+                        fontWeight = FontWeight.Light
+                    )
+                    Text(
+                        SimpleDateFormat("MMMM", Locale.getDefault()).format(Date(now)),
+                        color = Color.White.copy(alpha = 0.90f),
+                        fontSize = 12.sp
+                    )
+                }
             }
 
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(15.dp))
             HorizontalPager(
                 state = pagerState,
                 modifier = Modifier.fillMaxWidth().weight(1f, fill = true)
@@ -189,7 +273,7 @@ fun LauncherApp() {
                     userScrollEnabled = false,
                     contentPadding = PaddingValues(vertical = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                    verticalArrangement = Arrangement.spacedBy(13.dp)
                 ) {
                     items(visibleApps, key = { it.packageName }) { app ->
                         HomeAppIcon(app = app, showLabel = showLabels) { launchApp(context, app) }
@@ -197,55 +281,71 @@ fun LauncherApp() {
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
-            if (pages.size > 1) {
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    repeat(pages.size) { page ->
-                        Box(
-                            Modifier.size(if (pagerState.currentPage == page) 7.dp else 5.dp)
-                                .clip(CircleShape)
-                                .background(if (pagerState.currentPage == page) Color.White else Color.White.copy(alpha = 0.48f))
-                        )
-                    }
-                }
-            } else {
-                Text("●", color = Color.White.copy(alpha = 0.7f), fontSize = 9.sp)
-            }
-
-            Spacer(Modifier.height(9.dp))
+            Spacer(Modifier.height(7.dp))
             Row(
-                modifier = Modifier.fillMaxWidth().height(27.dp).clickable { showLibrary = true },
-                horizontalArrangement = Arrangement.Center,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color.White.copy(alpha = 0.85f), modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("App Library", color = Color.White.copy(alpha = 0.9f), fontSize = 12.sp)
+                repeat(pages.size) { page ->
+                    Box(
+                        Modifier
+                            .size(if (pagerState.currentPage == page) 6.dp else 5.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (pagerState.currentPage == page) Color.White
+                                else Color.White.copy(alpha = 0.48f)
+                            )
+                    )
+                }
             }
-            Spacer(Modifier.height(8.dp))
 
+            Spacer(Modifier.height(8.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(30.dp))
-                    .background(Color.White.copy(alpha = 0.20f))
-                    .padding(horizontal = 9.dp, vertical = 12.dp),
+                    .height(31.dp)
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(Color.White.copy(alpha = 0.13f))
+                    .clickable { showLibrary = true },
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Rounded.Search, contentDescription = null, tint = Color.White.copy(alpha = 0.92f), modifier = Modifier.size(15.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("Search", color = Color.White.copy(alpha = 0.94f), fontSize = 12.sp)
+            }
+
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(83.dp)
+                    .clip(RoundedCornerShape(29.dp))
+                    .background(
+                        Brush.linearGradient(
+                            listOf(
+                                Color.White.copy(alpha = 0.30f),
+                                Color.White.copy(alpha = 0.17f),
+                                Color.White.copy(alpha = 0.23f)
+                            )
+                        )
+                    )
+                    .border(1.dp, GlassEdge, RoundedCornerShape(29.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                dockApps.forEach { app ->
-                    DockAppIcon(app) { launchApp(context, app) }
-                }
+                dockApps.forEach { app -> DockAppIcon(app) { launchApp(context, app) } }
                 if (dockApps.isEmpty()) {
                     Text("Your favourite apps will appear here", color = Color.White, fontSize = 11.sp)
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(9.dp))
         }
 
         if (installedApps.isEmpty()) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                Text("Loading your apps…", color = Color.White, fontSize = 14.sp)
+                Text("Preparing your home screen…", color = Color.White, fontSize = 14.sp)
             }
         }
 
@@ -268,56 +368,68 @@ fun LauncherApp() {
                 onClose = { showSettings = false }
             )
         }
-    }
-}
 
-@Composable
-private fun ClockWidget(modifier: Modifier = Modifier) {
-    val date = remember { SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date()) }
-    val time = remember { SimpleDateFormat("h:mm", Locale.getDefault()).format(Date()) }
-    Column(
-        modifier = modifier.height(112.dp).clip(RoundedCornerShape(25.dp))
-            .background(Color.White.copy(alpha = 0.17f)).padding(14.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(date.uppercase(Locale.getDefault()), color = Color.White.copy(alpha = 0.75f), fontSize = 9.sp, maxLines = 1)
-        Text(time, color = Color.White, fontSize = 31.sp, fontWeight = FontWeight.Light)
-        Text("Good day", color = Color.White.copy(alpha = 0.8f), fontSize = 11.sp)
-    }
-}
-
-@Composable
-private fun CalendarWidget(modifier: Modifier = Modifier) {
-    val day = remember { SimpleDateFormat("dd", Locale.getDefault()).format(Date()) }
-    val month = remember { SimpleDateFormat("MMM", Locale.getDefault()).format(Date()) }
-    Column(
-        modifier = modifier.height(112.dp).clip(RoundedCornerShape(25.dp))
-            .background(Color.White.copy(alpha = 0.17f)).padding(14.dp),
-        verticalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text("CALENDAR", color = Color.White.copy(alpha = 0.75f), fontSize = 9.sp, letterSpacing = 1.sp)
-        Row(verticalAlignment = Alignment.Bottom, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(day, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.Light)
-            Text(month, color = Color.White.copy(alpha = 0.8f), fontSize = 14.sp, modifier = Modifier.padding(bottom = 6.dp))
+        if (showControlCenter) {
+            ControlCenter(onClose = { showControlCenter = false })
         }
-        Text("No upcoming events", color = Color.White.copy(alpha = 0.8f), fontSize = 11.sp)
     }
+}
+
+private val liquidWallpapers = listOf(
+    listOf(Color(0xFF6A7FC6), Color(0xFFB5A5DD), Color(0xFFF0B9C9)),
+    listOf(Color(0xFF1C547C), Color(0xFF659FBA), Color(0xFFD3C7E8)),
+    listOf(Color(0xFF6D568D), Color(0xFFB58EBC), Color(0xFFF0C7D5)),
+    listOf(Color(0xFF3E627D), Color(0xFF7FA6B9), Color(0xFFD4DFE3))
+)
+
+@Composable
+private fun GlassWidget(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = modifier
+            .height(116.dp)
+            .clip(RoundedCornerShape(25.dp))
+            .background(
+                Brush.linearGradient(
+                    listOf(
+                        Color.White.copy(alpha = 0.27f),
+                        Color.White.copy(alpha = 0.13f),
+                        Color.White.copy(alpha = 0.21f)
+                    )
+                )
+            )
+            .border(1.dp, GlassEdge, RoundedCornerShape(25.dp))
+            .padding(13.dp),
+        verticalArrangement = Arrangement.Center,
+        content = content
+    )
 }
 
 @Composable
 private fun HomeAppIcon(app: LaunchableApp, showLabel: Boolean, onClick: () -> Unit) {
     val bitmap = remember(app.packageName) { app.icon.toBitmap().asImageBitmap() }
     Column(
-        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 2.dp),
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 1.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        Image(bitmap = bitmap, contentDescription = app.label, modifier = Modifier.size(57.dp))
+        Image(
+            bitmap = bitmap,
+            contentDescription = app.label,
+            modifier = Modifier
+                .size(59.dp)
+                .clip(RoundedCornerShape(17.dp))
+                .background(Color.White.copy(alpha = 0.14f))
+                .border(0.7.dp, Color.White.copy(alpha = 0.24f), RoundedCornerShape(17.dp))
+        )
         if (showLabel) {
             Text(
                 app.label,
                 color = Color.White,
                 fontSize = 10.sp,
+                fontWeight = FontWeight.Medium,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 textAlign = TextAlign.Center
@@ -332,7 +444,11 @@ private fun DockAppIcon(app: LaunchableApp, onClick: () -> Unit) {
     Image(
         bitmap = bitmap,
         contentDescription = app.label,
-        modifier = Modifier.size(55.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick)
+        modifier = Modifier
+            .size(58.dp)
+            .clip(RoundedCornerShape(18.dp))
+            .background(Color.White.copy(alpha = 0.12f))
+            .clickable(onClick = onClick)
     )
 }
 
@@ -348,44 +464,76 @@ private fun AppLibrary(
         apps.filter { it.label.contains(query, ignoreCase = true) }
     }
     Column(
-        Modifier.fillMaxSize().background(Color(0xF20C1020)).padding(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 10.dp)
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xEDF3F5F9))
+            .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("App Library", color = Color.White, fontSize = 29.sp, fontWeight = FontWeight.Light)
+            Column {
+                Text("App Library", color = Ink, fontSize = 30.sp, fontWeight = FontWeight.Light)
+                Text("Your apps, all in one place", color = SoftInk, fontSize = 12.sp)
+            }
             Spacer(Modifier.weight(1f))
-            TextButton(onClick = onClose) { Text("Done", color = Color(0xFFC6B7FF)) }
+            IconButton(onClick = onClose) {
+                Icon(Icons.Rounded.Close, contentDescription = "Close App Library", tint = Ink)
+            }
         }
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(16.dp))
         Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color.White.copy(alpha = 0.13f)).padding(horizontal = 14.dp, vertical = 12.dp),
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Color.White.copy(alpha = 0.78f))
+                .border(1.dp, Color.White, RoundedCornerShape(18.dp))
+                .padding(horizontal = 14.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(Icons.Rounded.Search, contentDescription = null, tint = Color.White.copy(alpha = 0.8f))
+            Icon(Icons.Rounded.Search, contentDescription = null, tint = SoftInk)
             Spacer(Modifier.width(9.dp))
             BasicTextField(
                 value = query,
                 onValueChange = onQueryChange,
                 modifier = Modifier.weight(1f),
                 singleLine = true,
-                textStyle = LocalTextStyle.current.copy(color = Color.White, fontSize = 15.sp),
+                textStyle = LocalTextStyle.current.copy(color = Ink, fontSize = 15.sp),
                 decorationBox = { inner ->
-                    if (query.isEmpty()) Text("Search apps", color = Color.White.copy(alpha = 0.5f), fontSize = 15.sp)
+                    if (query.isEmpty()) Text("Search apps", color = SoftInk.copy(alpha = 0.72f), fontSize = 15.sp)
                     inner()
                 }
             )
         }
-        Spacer(Modifier.height(18.dp))
+        Spacer(Modifier.height(17.dp))
+        Text("ALL APPS", color = SoftInk, fontSize = 10.sp, letterSpacing = 1.5.sp, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(10.dp))
         LazyVerticalGrid(
             columns = GridCells.Fixed(4),
             modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(15.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             items(filtered, key = { it.packageName }) { app ->
-                HomeAppIcon(app = app, showLabel = true) { onLaunch(app) }
+                LibraryAppIcon(app = app) { onLaunch(app) }
             }
         }
+    }
+}
+
+@Composable
+private fun LibraryAppIcon(app: LaunchableApp, onClick: () -> Unit) {
+    val bitmap = remember(app.packageName) { app.icon.toBitmap().asImageBitmap() }
+    Column(
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Image(
+            bitmap = bitmap,
+            contentDescription = app.label,
+            modifier = Modifier.size(57.dp).clip(RoundedCornerShape(17.dp))
+        )
+        Text(app.label, color = Ink, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
     }
 }
 
@@ -397,40 +545,184 @@ private fun LauncherSettings(
     onWallpaperChange: (Int) -> Unit,
     onClose: () -> Unit
 ) {
-    Column(
-        Modifier.fillMaxSize().background(Color(0xF20C1020)).padding(24.dp),
-        verticalArrangement = Arrangement.Center
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xA9001528))
+            .padding(22.dp),
+        contentAlignment = Alignment.Center
     ) {
         Column(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(28.dp)).background(Color(0xFF20253A)).padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(30.dp))
+                .background(Color(0xF2F5F7FB))
+                .border(1.dp, Color.White, RoundedCornerShape(30.dp))
+                .padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(17.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("iLauncher Settings", color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Light)
+                Column {
+                    Text("iLauncher", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Light)
+                    Text("Liquid Glass settings", color = SoftInk, fontSize = 12.sp)
+                }
                 Spacer(Modifier.weight(1f))
-                TextButton(onClick = onClose) { Text("Done", color = Color(0xFFC6B7FF)) }
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close settings", tint = Ink)
+                }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("App labels", color = Color.White, fontSize = 15.sp)
-                    Text("Show names under home icons", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
+                    Text("App names", color = Ink, fontSize = 15.sp)
+                    Text("Show labels below icons", color = SoftInk, fontSize = 12.sp)
                 }
                 Switch(checked = showLabels, onCheckedChange = onLabelsChange)
             }
-            Text("Wallpaper", color = Color.White, fontSize = 15.sp)
-            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                listOf(Color(0xFF26244C), Color(0xFF173B59), Color(0xFF5A306A)).forEachIndexed { index, color ->
+            Text("WALLPAPER", color = SoftInk, fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
+            Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
+                liquidWallpapers.forEachIndexed { index, colors ->
+                    val shape = RoundedCornerShape(17.dp)
                     Box(
-                        Modifier.size(58.dp).clip(RoundedCornerShape(17.dp)).background(color)
+                        Modifier
+                            .weight(1f)
+                            .height(65.dp)
+                            .clip(shape)
+                            .background(Brush.linearGradient(colors))
+                            .border(
+                                if (wallpaperIndex == index) 2.dp else 1.dp,
+                                if (wallpaperIndex == index) Color(0xFF4078C9) else Color.White,
+                                shape
+                            )
                             .clickable { onWallpaperChange(index) },
                         contentAlignment = Alignment.Center
                     ) {
-                        if (wallpaperIndex == index) Text("✓", color = Color.White, fontSize = 22.sp)
+                        if (wallpaperIndex == index) {
+                            Text("✓", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }
-            Text("Swipe up to open App Library. Swipe sideways to move between home pages.", color = Color.White.copy(alpha = 0.65f), fontSize = 12.sp)
+            Text(
+                "Swipe up for App Library. Swipe down from the upper-right corner for Control Centre.",
+                color = SoftInk,
+                fontSize = 12.sp
+            )
         }
+    }
+}
+
+@Composable
+private fun ControlCenter(onClose: () -> Unit) {
+    val context = LocalContext.current
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(Color(0xDDEBF0F7))
+            .padding(horizontal = 17.dp, vertical = 12.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Control Centre", color = Ink, fontSize = 27.sp, fontWeight = FontWeight.Light)
+                Spacer(Modifier.weight(1f))
+                IconButton(onClick = onClose) {
+                    Icon(Icons.Rounded.Close, contentDescription = "Close Control Centre", tint = Ink)
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ControlTile(
+                    modifier = Modifier.weight(1f),
+                    title = "Wi-Fi",
+                    subtitle = "Network settings",
+                    icon = { Icon(Icons.Rounded.Wifi, contentDescription = null, tint = Color.White, modifier = Modifier.size(25.dp)) },
+                    onClick = { openSettings(context, Settings.ACTION_WIFI_SETTINGS) }
+                )
+                ControlTile(
+                    modifier = Modifier.weight(1f),
+                    title = "Bluetooth",
+                    subtitle = "Device settings",
+                    icon = { Icon(Icons.Rounded.Bluetooth, contentDescription = null, tint = Color.White, modifier = Modifier.size(25.dp)) },
+                    onClick = { openSettings(context, Settings.ACTION_BLUETOOTH_SETTINGS) }
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ControlTile(
+                    modifier = Modifier.weight(1f),
+                    title = "Airplane",
+                    subtitle = "Wireless settings",
+                    icon = { Icon(Icons.Rounded.AirplanemodeActive, contentDescription = null, tint = Color.White, modifier = Modifier.size(25.dp)) },
+                    onClick = { openSettings(context, Settings.ACTION_AIRPLANE_MODE_SETTINGS) }
+                )
+                ControlTile(
+                    modifier = Modifier.weight(1f),
+                    title = "Focus",
+                    subtitle = "Do Not Disturb",
+                    icon = { Icon(Icons.Rounded.DarkMode, contentDescription = null, tint = Color.White, modifier = Modifier.size(25.dp)) },
+                    onClick = { openSettings(context, Settings.ACTION_SOUND_SETTINGS) }
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                ControlTile(
+                    modifier = Modifier.weight(1f),
+                    title = "Brightness",
+                    subtitle = "Display settings",
+                    icon = { Icon(Icons.Rounded.Brightness6, contentDescription = null, tint = Color.White, modifier = Modifier.size(25.dp)) },
+                    onClick = { openSettings(context, Settings.ACTION_DISPLAY_SETTINGS) }
+                )
+                ControlTile(
+                    modifier = Modifier.weight(1f),
+                    title = "Sound",
+                    subtitle = "Sound settings",
+                    icon = { Icon(Icons.Rounded.VolumeUp, contentDescription = null, tint = Color.White, modifier = Modifier.size(25.dp)) },
+                    onClick = { openSettings(context, Settings.ACTION_SOUND_SETTINGS) }
+                )
+            }
+            Spacer(Modifier.weight(1f))
+            Text(
+                "System controls open the corresponding HyperOS settings. Android restricts third-party launchers from directly changing some protected system toggles.",
+                color = SoftInk,
+                fontSize = 11.sp
+            )
+        }
+    }
+}
+
+@Composable
+private fun ControlTile(
+    modifier: Modifier = Modifier,
+    title: String,
+    subtitle: String,
+    icon: @Composable () -> Unit,
+    onClick: () -> Unit
+) {
+    Column(
+        modifier
+            .height(112.dp)
+            .clip(RoundedCornerShape(25.dp))
+            .background(Color.White.copy(alpha = 0.72f))
+            .border(1.dp, Color.White, RoundedCornerShape(25.dp))
+            .clickable(onClick = onClick)
+            .padding(13.dp),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Box(
+            Modifier
+                .size(39.dp)
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(Color(0xFF6D9FE9), Color(0xFF5272C8)))),
+            contentAlignment = Alignment.Center
+        ) { icon() }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(title, color = Ink, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text(subtitle, color = SoftInk, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
+}
+
+private fun openSettings(context: Context, action: String) {
+    runCatching {
+        context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    }.onFailure {
+        Toast.makeText(context, "This setting is not available on this device.", Toast.LENGTH_SHORT).show()
     }
 }
 
@@ -441,7 +733,7 @@ private fun launchApp(context: Context, app: LaunchableApp) {
         return
     }
     runCatching { context.startActivity(intent) }
-        .onFailure { Toast.makeText(context, "Unable to open ${app.label}.", Toast.LENGTH_SHORT).show() }
+        .onFailure { Toast.makeText(context, "Unable to open this app.", Toast.LENGTH_SHORT).show() }
 }
 
 private fun Drawable.toBitmap(): Bitmap {
