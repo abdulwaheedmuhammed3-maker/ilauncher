@@ -226,7 +226,7 @@ fun LauncherApp() {
                 )
                 Spacer(Modifier.weight(1f))
                 IconButton(
-                    onClick = { showControlCenter = true },
+                    onClick = { showSettings = true },
                     modifier = Modifier.size(34.dp)
                 ) {
                     Icon(Icons.Rounded.Settings, contentDescription = "Open controls", tint = Color.White)
