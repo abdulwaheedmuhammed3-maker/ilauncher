@@ -639,6 +639,7 @@ private fun AppLibrary(
         Modifier
             .fillMaxSize()
             .background(Color(0xEDF3F5F9))
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(start = 20.dp, end = 20.dp, top = 22.dp, bottom = 12.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -731,6 +732,7 @@ private fun LauncherSettings(
         Modifier
             .fillMaxSize()
             .background(Color(0xA9001528))
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(18.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -905,6 +907,7 @@ private fun ControlCenter(onClose: () -> Unit) {
         Modifier
             .fillMaxSize()
             .background(Color(0xDDEBF0F7))
+            .windowInsetsPadding(WindowInsets.safeDrawing)
             .padding(horizontal = 17.dp, vertical = 12.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(13.dp)) {
