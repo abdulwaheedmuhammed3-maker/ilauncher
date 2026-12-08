@@ -756,7 +756,7 @@ private fun LauncherSettings(
                     .fillMaxWidth()
                     .height(170.dp)
                     .clip(RoundedCornerShape(22.dp))
-                    .background(Brush.linearGradient(listOf(Color(0xFFB9C8F4), Color(0xFFECC9DE), Color(0xFFF7E7D6)))
+                    .background(Brush.linearGradient(listOf(Color(0xFFB9C8F4), Color(0xFFECC9DE), Color(0xFFF7E7D6))))
                     .border(1.dp, Color.White, RoundedCornerShape(22.dp)),
                 contentAlignment = Alignment.Center
             ) {
