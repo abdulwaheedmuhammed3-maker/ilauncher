@@ -4,10 +4,16 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas
+import android.graphics.BitmapFactory
 import android.graphics.drawable.Drawable
+import android.app.WallpaperManager
+import android.content.ComponentName
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -39,6 +45,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
@@ -59,6 +69,11 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.io.File
+import com.ilauncher.android.wallpaper.DepthEstimator
+import com.ilauncher.android.wallpaper.GyroscopeTiltSensor
+import com.ilauncher.android.wallpaper.ParallaxWallpaperService
+import com.ilauncher.android.wallpaper.WallpaperPreferences
 
 private val Ink = Color(0xFF172033)
 private val SoftInk = Color(0xFF596477)
@@ -81,7 +96,18 @@ fun LauncherApp() {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showControlCenter by rememberSaveable { mutableStateOf(false) }
     var showLabels by rememberSaveable { mutableStateOf(true) }
-    var wallpaperIndex by rememberSaveable { mutableIntStateOf(0) }
+    val wallpaperPreferences = remember { WallpaperPreferences(context) }
+    var wallpaperPath by rememberSaveable { mutableStateOf(wallpaperPreferences.imagePath) }
+    var depthPath by rememberSaveable { mutableStateOf(wallpaperPreferences.depthPath) }
+    var isSavingPhoto by remember { mutableStateOf(false) }
+    var isGeneratingDepth by remember { mutableStateOf(false) }
+    var depthProgress by remember { mutableFloatStateOf(0f) }
+    var depthError by remember { mutableStateOf<String?>(null) }
+    var parallaxStrength by rememberSaveable { mutableFloatStateOf(wallpaperPreferences.strength) }
+    var wallpaperBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    val tiltSensor = remember { GyroscopeTiltSensor(context) }
+    var homeTiltX by remember { mutableFloatStateOf(0f) }
+    var homeTiltY by remember { mutableFloatStateOf(0f) }
     var searchText by rememberSaveable { mutableStateOf("") }
     var verticalDrag by remember { mutableFloatStateOf(0f) }
     var gestureStartX by remember { mutableFloatStateOf(0f) }
@@ -117,14 +143,106 @@ fun LauncherApp() {
     }
 
     LaunchedEffect(Unit) { installedApps = loadApps() }
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, tiltSensor) {
+        tiltSensor.onTilt = { tilt ->
+            homeTiltX = tilt.x
+            homeTiltY = tilt.y
+        }
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                scope.launch { installedApps = loadApps() }
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    scope.launch { installedApps = loadApps() }
+                    tiltSensor.start()
+                }
+                Lifecycle.Event.ON_PAUSE -> tiltSensor.stop()
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            tiltSensor.onTilt = null
+            tiltSensor.stop()
+        }
+    }
+
+    LaunchedEffect(wallpaperPath) {
+        wallpaperBitmap = if (wallpaperPath.isNullOrBlank()) {
+            null
+        } else {
+            withContext(Dispatchers.IO) { decodeWallpaperPreview(File(wallpaperPath!!)) }
+        }
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                isSavingPhoto = true
+                depthError = null
+                try {
+                    val savedFile = withContext(Dispatchers.IO) {
+                        val directory = File(context.filesDir, "wallpapers").apply { mkdirs() }
+                        val destination = File(directory, "user-wallpaper.img")
+                        val input = context.contentResolver.openInputStream(uri)
+                            ?: error("Android could not open the selected photo.")
+                        input.use { source ->
+                            destination.outputStream().buffered().use { output -> source.copyTo(output) }
+                        }
+                        destination
+                    }
+                    depthPath?.let { File(it).delete() }
+                    wallpaperPath = savedFile.absolutePath
+                    depthPath = null
+                    wallpaperPreferences.imagePath = savedFile.absolutePath
+                    wallpaperPreferences.depthPath = null
+                    Toast.makeText(context, "Your photo is ready. Create its depth map for 3D motion.", Toast.LENGTH_LONG).show()
+                } catch (error: Exception) {
+                    depthError = error.message ?: "The selected photo could not be saved."
+                } finally {
+                    isSavingPhoto = false
+                }
+            }
+        }
+    }
+
+    fun generateDepthMap() {
+        val sourcePath = wallpaperPath ?: return
+        scope.launch {
+            isGeneratingDepth = true
+            depthProgress = 0f
+            depthError = null
+            try {
+                val generated = DepthEstimator.generateDepthMap(context, File(sourcePath)) { downloaded, total ->
+                    if (total > 0L) {
+                        val value = (downloaded.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+                        scope.launch { depthProgress = value }
+                    }
+                }
+                depthPath = generated.absolutePath
+                wallpaperPreferences.depthPath = generated.absolutePath
+                Toast.makeText(context, "Depth map created. Your wallpaper is ready for 3D motion.", Toast.LENGTH_LONG).show()
+            } catch (error: Exception) {
+                depthError = error.message ?: "Depth generation failed. Check your connection and try again."
+            } finally {
+                isGeneratingDepth = false
+            }
+        }
+    }
+
+    fun applyMovingWallpaper() {
+        try {
+            val intent = Intent(WallpaperManager.ACTION_CHANGE_LIVE_WALLPAPER).apply {
+                putExtra(
+                    WallpaperManager.EXTRA_LIVE_WALLPAPER_COMPONENT,
+                    ComponentName(context, ParallaxWallpaperService::class.java)
+                )
+            }
+            context.startActivity(intent)
+        } catch (error: Exception) {
+            Toast.makeText(context, "The live wallpaper preview could not be opened on this HyperOS build.", Toast.LENGTH_LONG).show()
+        }
     }
 
     val pages = remember(installedApps) {
@@ -147,8 +265,7 @@ fun LauncherApp() {
         }
     }
 
-    val wallpaper = liquidWallpapers[wallpaperIndex % liquidWallpapers.size]
-    val backgroundBrush = Brush.linearGradient(wallpaper)
+    val backgroundBrush = Brush.linearGradient(liquidWallpapers.first())
     val dateLabel = remember(now) {
         SimpleDateFormat("EEEE, d MMMM", Locale.getDefault()).format(Date(now))
     }
@@ -170,7 +287,7 @@ fun LauncherApp() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(backgroundBrush)
+            .background(if (wallpaperBitmap == null) backgroundBrush else Color.Transparent)
             .pointerInput(showLibrary, showSettings, showControlCenter) {
                 detectVerticalDragGestures(
                     onDragStart = { offset ->
@@ -197,7 +314,33 @@ fun LauncherApp() {
                 )
             }
     ) {
-        // Soft colour bloom behind the translucent surfaces.
+        if (wallpaperBitmap != null) {
+            Image(
+                bitmap = wallpaperBitmap!!.asImageBitmap(),
+                contentDescription = "Your selected wallpaper",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationX = homeTiltX * 24.dp.toPx()
+                        translationY = homeTiltY * 24.dp.toPx()
+                        scaleX = 1.08f
+                        scaleY = 1.08f
+                    }
+            )
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        listOf(
+                            Color.Black.copy(alpha = 0.10f),
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.24f)
+                        )
+                    )
+                )
+            )
+        }
+        // Soft glass bloom remains subtle over a custom photo.
         Box(
             Modifier
                 .fillMaxSize()
@@ -363,8 +506,23 @@ fun LauncherApp() {
             LauncherSettings(
                 showLabels = showLabels,
                 onLabelsChange = { showLabels = it },
-                wallpaperIndex = wallpaperIndex,
-                onWallpaperChange = { wallpaperIndex = it },
+                wallpaperBitmap = wallpaperBitmap,
+                hasWallpaper = !wallpaperPath.isNullOrBlank(),
+                isSavingPhoto = isSavingPhoto,
+                isGeneratingDepth = isGeneratingDepth,
+                depthReady = !depthPath.isNullOrBlank(),
+                depthProgress = depthProgress,
+                depthError = depthError,
+                parallaxStrength = parallaxStrength,
+                onStrengthChange = {
+                    parallaxStrength = it
+                    wallpaperPreferences.strength = it
+                },
+                onChoosePhoto = {
+                    imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                },
+                onGenerateDepth = { generateDepthMap() },
+                onApplyMovingWallpaper = { applyMovingWallpaper() },
                 onClose = { showSettings = false }
             )
         }
@@ -541,36 +699,49 @@ private fun LibraryAppIcon(app: LaunchableApp, onClick: () -> Unit) {
 private fun LauncherSettings(
     showLabels: Boolean,
     onLabelsChange: (Boolean) -> Unit,
-    wallpaperIndex: Int,
-    onWallpaperChange: (Int) -> Unit,
+    wallpaperBitmap: Bitmap?,
+    hasWallpaper: Boolean,
+    isSavingPhoto: Boolean,
+    isGeneratingDepth: Boolean,
+    depthReady: Boolean,
+    depthProgress: Float,
+    depthError: String?,
+    parallaxStrength: Float,
+    onStrengthChange: (Float) -> Unit,
+    onChoosePhoto: () -> Unit,
+    onGenerateDepth: () -> Unit,
+    onApplyMovingWallpaper: () -> Unit,
     onClose: () -> Unit
 ) {
     Box(
         Modifier
             .fillMaxSize()
             .background(Color(0xA9001528))
-            .padding(22.dp),
+            .padding(18.dp),
         contentAlignment = Alignment.Center
     ) {
         Column(
             Modifier
                 .fillMaxWidth()
+                .heightIn(max = 720.dp)
                 .clip(RoundedCornerShape(30.dp))
                 .background(Color(0xF2F5F7FB))
                 .border(1.dp, Color.White, RoundedCornerShape(30.dp))
-                .padding(22.dp),
-            verticalArrangement = Arrangement.spacedBy(17.dp)
+                .verticalScroll(rememberScrollState())
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(15.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column {
                     Text("iLauncher", color = Ink, fontSize = 25.sp, fontWeight = FontWeight.Light)
-                    Text("Liquid Glass settings", color = SoftInk, fontSize = 12.sp)
+                    Text("Liquid Glass · Wallpaper Studio", color = SoftInk, fontSize = 12.sp)
                 }
                 Spacer(Modifier.weight(1f))
                 IconButton(onClick = onClose) {
                     Icon(Icons.Rounded.Close, contentDescription = "Close settings", tint = Ink)
                 }
             }
+
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("App names", color = Ink, fontSize = 15.sp)
@@ -578,34 +749,136 @@ private fun LauncherSettings(
                 }
                 Switch(checked = showLabels, onCheckedChange = onLabelsChange)
             }
-            Text("WALLPAPER", color = SoftInk, fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
-            Row(horizontalArrangement = Arrangement.spacedBy(11.dp)) {
-                liquidWallpapers.forEachIndexed { index, colors ->
-                    val shape = RoundedCornerShape(17.dp)
+
+            Text("YOUR WALLPAPER", color = SoftInk, fontSize = 10.sp, letterSpacing = 1.4.sp, fontWeight = FontWeight.SemiBold)
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(170.dp)
+                    .clip(RoundedCornerShape(22.dp))
+                    .background(Brush.linearGradient(listOf(Color(0xFFB9C8F4), Color(0xFFECC9DE), Color(0xFFF7E7D6)))
+                    .border(1.dp, Color.White, RoundedCornerShape(22.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (wallpaperBitmap != null) {
+                    Image(
+                        bitmap = wallpaperBitmap.asImageBitmap(),
+                        contentDescription = "Selected wallpaper preview",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
                     Box(
-                        Modifier
-                            .weight(1f)
-                            .height(65.dp)
-                            .clip(shape)
-                            .background(Brush.linearGradient(colors))
-                            .border(
-                                if (wallpaperIndex == index) 2.dp else 1.dp,
-                                if (wallpaperIndex == index) Color(0xFF4078C9) else Color.White,
-                                shape
-                            )
-                            .clickable { onWallpaperChange(index) },
-                        contentAlignment = Alignment.Center
+                        Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f)))
+                        ),
+                        contentAlignment = Alignment.BottomStart
                     ) {
-                        if (wallpaperIndex == index) {
-                            Text("✓", color = Color.White, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-                        }
+                        Text("Selected photo", color = Color.White, fontSize = 12.sp, modifier = Modifier.padding(12.dp))
+                    }
+                } else {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Rounded.Apps, contentDescription = null, tint = Color.White, modifier = Modifier.size(34.dp))
+                        Spacer(Modifier.height(7.dp))
+                        Text("Choose any photo from your gallery", color = Ink, fontSize = 13.sp)
+                        Text("Portraits, landscapes and your own images", color = SoftInk, fontSize = 11.sp)
                     }
                 }
             }
+            Button(
+                onClick = onChoosePhoto,
+                enabled = !isSavingPhoto,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF5379C8))
+            ) {
+                Text(if (isSavingPhoto) "Adding your photo…" else if (hasWallpaper) "Choose another photo" else "Choose from gallery")
+            }
+
+            Divider(color = Color(0xFFE1E5EC))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Depth & motion", color = Ink, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        if (depthReady) "Depth map ready · foreground and background move separately"
+                        else "Create a depth map from this photo for a stronger 3D effect",
+                        color = SoftInk,
+                        fontSize = 11.sp
+                    )
+                }
+                Text(if (depthReady) "READY" else "3D", color = if (depthReady) Color(0xFF26845D) else Color(0xFF5275BD), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            }
+
+            if (isGeneratingDepth) {
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    LinearProgressIndicator(
+                        progress = depthProgress,
+                        modifier = Modifier.fillMaxWidth(),
+                        color = Color(0xFF5379C8),
+                        trackColor = Color(0xFFDDE4F2)
+                    )
+                    Text(
+                        if (depthProgress < 0.02f) "Preparing the on-device depth model…" else "Downloading model: ${(depthProgress * 100).toInt()}%",
+                        color = SoftInk,
+                        fontSize = 11.sp
+                    )
+                }
+            } else {
+                OutlinedButton(
+                    onClick = onGenerateDepth,
+                    enabled = hasWallpaper,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Text(if (depthReady) "Rebuild depth map" else "Generate 3D depth effect")
+                }
+            }
+
+            if (!depthReady) {
+                Text(
+                    "The first depth setup downloads an approximately 26 MB AI model once. Your chosen photo is processed on this phone and is not uploaded.",
+                    color = SoftInk,
+                    fontSize = 11.sp
+                )
+            }
+            if (!depthError.isNullOrBlank()) {
+                Text(depthError, color = Color(0xFFB33B45), fontSize = 11.sp)
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Motion intensity", color = Ink, fontSize = 13.sp)
+                    Text("${(parallaxStrength / 0.12f * 100).toInt()}%", color = Color(0xFF5275BD), fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Slider(
+                    value = parallaxStrength,
+                    onValueChange = onStrengthChange,
+                    valueRange = 0.01f..0.12f,
+                    colors = SliderDefaults.colors(
+                        thumbColor = Color(0xFF5379C8),
+                        activeTrackColor = Color(0xFF5379C8)
+                    )
+                )
+                Text("Tilt your phone to see the depth shift. Motion is smoothed to avoid jitter.", color = SoftInk, fontSize = 11.sp)
+            }
+
+            Button(
+                onClick = onApplyMovingWallpaper,
+                enabled = hasWallpaper && !isSavingPhoto && !isGeneratingDepth,
+                modifier = Modifier.fillMaxWidth().height(50.dp),
+                shape = RoundedCornerShape(16.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF202F54))
+            ) {
+                Text("Set as moving wallpaper", fontWeight = FontWeight.SemiBold)
+            }
+            Text(
+                "Android opens the wallpaper preview. Choose Home screen, Lock screen or both when your HyperOS version offers those options. The depth engine creates motion; Xiaomi's own lock-screen clock-overlap effect remains dependent on its native lock-screen style.",
+                color = SoftInk,
+                fontSize = 11.sp
+            )
             Text(
                 "Swipe up for App Library. Swipe down from the upper-right corner for Control Centre.",
                 color = SoftInk,
-                fontSize = 12.sp
+                fontSize = 11.sp
             )
         }
     }
