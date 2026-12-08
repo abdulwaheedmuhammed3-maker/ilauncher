@@ -288,7 +288,7 @@ fun LauncherApp() {
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(if (wallpaperBitmap == null) backgroundBrush else Color.Transparent)
+            .background(Color.Transparent)
             .pointerInput(showLibrary, showSettings, showControlCenter) {
                 detectVerticalDragGestures(
                     onDragStart = { offset ->
@@ -315,6 +315,9 @@ fun LauncherApp() {
                 )
             }
     ) {
+        if (wallpaperBitmap == null) {
+            Box(Modifier.fillMaxSize().background(backgroundBrush))
+        }
         if (wallpaperBitmap != null) {
             Image(
                 bitmap = wallpaperBitmap!!.asImageBitmap(),
